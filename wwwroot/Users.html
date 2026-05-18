@@ -1,0 +1,286 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PwdMngr — Users</title>
+    <link rel="icon" type="image/x-icon" href="favicon.ico" />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
+    <link rel="stylesheet" href="pwd.css">
+    <link rel="icon" type="image/x-icon" href="favicon.ico">
+    <link rel="icon" type="image/png" sizes="150x150" href="favicon.png">
+</head>
+<body>
+
+  <!-- ACCESS DENIED -->
+  <div id="access-denied">
+    <h2>// access denied</h2>
+    <p>This page requires admin privileges (level 0 or 1).</p>
+    <a href="index.html">← Back to login</a>
+  </div>
+
+  <!-- MAIN -->
+  <div id="main">
+    <header>
+      <h1><span>//</span> user management</h1>
+      <button class="btn-theme" id="btn-theme" title="Cambia tema">🌙</button>
+      <a href="index.html" id="btn-back">← Back</a>
+    </header>
+
+    <div id="flash"></div>
+
+    <!-- New user form -->
+    <div id="new-user-form">
+      <input type="text" id="old-id" style="display:none"/>
+      <h2 id="titleform">Aggiungi utente</h2>
+      <div class="form-row">
+        <div class="form-field">
+          <label for="new-name">Nome</label>
+          <input type="text" id="new-name" autocomplete="off" />
+        </div>
+        <div class="form-field">
+          <label for="new-password">Password</label>
+          <input type="password" id="new-password" autocomplete="off" />
+        </div>
+        <div class="form-field">
+          <label for="new-level">Livello</label>
+          <select id="new-level">
+            <option value="1">1 — Admin (cose estremamente riservate)</option>
+            <option value="2" selected>2 — Power (non accessibile a tutti)</option>
+            <option value="3">3 — Normal (quello comune)</option>
+            <option value="4">4 — Public (password pubbliche tipo i WiFi)</option>
+          </select>
+        </div>
+        <button id="btn-create">Crea</button>
+      </div>
+    </div>
+
+    <!-- Users list -->
+    <div id="users-section">
+      <h2>Users</h2>
+      <div id="loading">Loading…</div>
+      <table id="users-table" style="display:none">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Nome</th>
+            <th>Livello</th>
+            <th></th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="users-body"></tbody>
+      </table>
+      <div id="empty" style="display:none">Nessun utente trovato.</div>
+    </div>
+  </div>
+
+  <script>
+  $(function () {
+
+    // ── theme ─────────────────────────────────────────────
+    function getCookie(name) {
+      var match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+      return match ? match[1] : null;
+    }
+    function setCookie(name, value) {
+      document.cookie = name + '=' + value + ';path=/;max-age=' + (60 * 60 * 24 * 365);
+    }
+    function applyTheme(light) {
+      $('body').toggleClass('light', light);
+      $('#btn-theme').text(light ? '🌙' : '☀️');
+    }
+    applyTheme(getCookie('theme') === 'light');
+    $('#btn-theme').on('click', function () {
+      var isLight = !$('body').hasClass('light');
+      applyTheme(isLight);
+      setCookie('theme', isLight ? 'light' : 'dark');
+    });
+
+    // ── flash message ───────────────────────────────────────
+    function flash(msg, type) {
+      $('#flash').removeClass('success error').addClass(type).text(msg).fadeIn(150);
+      setTimeout(() => $('#flash').fadeOut(300), 3000);
+    }
+
+    // ── level badge ─────────────────────────────────────────
+    function levelBadge(level) {
+			var cls = 'badge-' + ({ 0: '0', 1: '1', 2: '2', 3: '3', })[level] || 'n';
+      var label = level === 0 ? '0 SuperUser' : level === 1 ? '1 Admin' : level === 2 ? '2 Power' : level === 3 ? '3 Normal' : level === 4 ? '4 Public' : 'Livello ' + level;
+      return '<span class="badge ' + cls + '">' + label + '</span>';
+    }
+
+    // ── render table ─────────────────────────────────────────
+    function renderUsers(users) {
+      var $body = $('#users-body').empty();
+      if (!users.length) {
+        $('#users-table').hide();
+        $('#empty').show();
+        return;
+      }
+      $('#empty').hide();
+      $.each(users, function (_, u) {
+        $body.append(
+          '<tr data-id="' + u.id + '">' +
+            '<td>' + u.id + '</td>' +
+            '<td>' + $('<span>').text(u.name).html() + '</td>' +
+            '<td>' + levelBadge(u.level) + '</td>' +
+            '<td style="text-align:right">' +
+              '<button class="btn-delete" data-id="' + u.id + '">Cancella</button>' +
+            '</td>' +
+            '<td style="text-align:right">' +
+              '<button class="btn-edit" data-id="' + u.id + '">Modifica</button>' +
+            '</td>' +
+          '</tr>'
+        );
+      });
+      $('#users-table').show();
+    }
+
+    // ── load users ──────────────────────────────────────────
+    function loadUsers() {
+      $('#loading').show();
+      $('#users-table').hide();
+      $('#empty').hide();
+
+      $.ajax({
+        url: 'api/usr/GetAll',
+        type: 'GET',
+        success: function (data) { renderUsers(data); },
+        error: function (xhr) {
+          if (xhr.status === 401) { showAccessDenied(); return; }
+          flash('Failed to load users.', 'error');
+        },
+        complete: function () { $('#loading').hide(); }
+      });
+    }
+
+    // ── access check ────────────────────────────────────────
+    function showAccessDenied() {
+      $('#main').hide();
+      $('#access-denied').css('display', 'flex');
+    }
+
+    $.ajax({
+      url: 'api/usr/CanAccess',
+      type: 'GET',
+      success: function () {
+        $('#main').show();
+        loadUsers();
+      },
+      error: function () { showAccessDenied(); }
+    });
+
+    // ── edit user ───────────────────────────────────────────
+		$('#users-body').on('click', '.btn-edit', function (ev) {
+			var id = $(this).data('id');
+			var name = $(this).closest('tr').find('td:nth-child(2)').text();
+			var level = $(this).closest('tr').find('td:nth-child(3)').text().substr(0,1);
+
+      $("#old-id").val(id);
+      $("#new-name").val(name);
+		  $("#new-password").val("").attr('placeholder', 'Scrivi solo per cambiarla');
+		  $("#new-level").val(level);
+      $("#btn-create").html("Modifica");
+			$("#titleform").html("Modifica Utente");
+      ev.stopPropagation();
+
+
+
+//			if (!confirm('Delete user "' + name + '"?')) return;
+//
+//			var $btn = $(this).prop('disabled', true);
+//
+//			$.ajax({
+//				url: 'api/usr/Delete/' + id,
+//				type: 'DELETE',
+//				success: function () {
+//					flash('User "' + name + '" deleted.', 'success');
+//					loadUsers();
+//				},
+//				error: function (xhr) {
+//					var msg = 'Could not delete user.';
+//					if (xhr.responseJSON && xhr.responseJSON.message) msg = xhr.responseJSON.message;
+//					flash(msg, 'error');
+//					$btn.prop('disabled', false);
+//				}
+//			});
+		});
+
+
+    // ── create user ─────────────────────────────────────────
+    $('#btn-create').on('click', function () {
+      var name  = $.trim($('#new-name').val());
+      var pwd   = $.trim($('#new-password').val());
+      var level = parseInt($('#new-level').val(), 10);
+      var id = parseInt($("#old-id").val());
+      
+			if (id == 1) { flash('Non è possibile modificare il SuperUser!', 'error'); return; }
+      if (!name || (!pwd && id==0) || !level) { flash('Name, password e livello sono richiesti!', 'error'); return; }
+
+      $('#btn-create').prop('disabled', true);
+
+      $.ajax({
+        url: 'api/usr/Create',
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ id: id, name: name, password: pwd, level: level }),
+        success: function () {
+          flash('User "' + name + '" created.', 'success');
+          $('#new-name, #new-password').val('');
+          $('#new-level').val('2');
+          loadUsers();
+        },
+        error: function (xhr) {
+          var msg = 'Could not create user.';
+          if (xhr.responseJSON && xhr.responseJSON.message) msg = xhr.responseJSON.message;
+          flash(msg, 'error');
+        },
+        complete: function () { $('#btn-create').prop('disabled', false); }
+      });
+    });
+
+    // ── delete user ─────────────────────────────────────────
+    $('#users-body').on('click', '.btn-delete', function () {
+      var id   = $(this).data('id');
+      var name = $(this).closest('tr').find('td:nth-child(2)').text();
+
+      if (!confirm('Delete user "' + name + '"?')) return;
+
+      var $btn = $(this).prop('disabled', true);
+
+      $.ajax({
+        url: 'api/usr/Delete/' + id,
+        type: 'DELETE',
+        success: function () {
+          flash('User "' + name + '" deleted.', 'success');
+          loadUsers();
+        },
+        error: function (xhr) {
+          var msg = 'Could not delete user.';
+          if (xhr.responseJSON && xhr.responseJSON.message) msg = xhr.responseJSON.message;
+          flash(msg, 'error');
+          $btn.prop('disabled', false);
+        }
+      });
+    });
+
+
+    $("body").on('click', () => { clean() });
+
+    $("#new-user-form").on('click', function (ev) { ev.stopPropagation(); });
+
+    function clean() {
+			$("#old-id").val("");
+			$("#new-name").val("");
+			$("#new-password").val("").attr('placeholder', '');
+			$("#new-level").val("");
+			$("#btn-create").html("Crea");
+			$("#titleform").html("Aggiungi Utente");
+    }
+    clean();
+  });
+  </script>
+</body>
+</html>

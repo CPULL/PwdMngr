@@ -1,0 +1,6 @@
+@PwdMngr_HostAddress = http://localhost:5136
+
+GET {{PwdMngr_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

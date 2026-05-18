@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pwd Manager</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
+    <link rel="stylesheet" href="pwd.css">
+    <link rel="icon" type="image/x-icon" href="favicon.ico">
+    <link rel="icon" type="image/png" sizes="150x150" href="favicon.png">
+</head>
+<body>
+
+  <!-- LOGIN FORM -->
+  <div id="login-panel">
+    <h2><span>//</span> Password manager &mdash; sign in</h2>
+    <div class="field">
+      <label for="username">Username</label>
+      <input type="text" id="username" autocomplete="username" />
+    </div>
+    <div class="field">
+      <label for="password">Password</label>
+      <input type="password" id="password" autocomplete="current-password" />
+    </div>
+    <button id="btn-login">Login</button>
+    <div id="error-msg"></div>
+  </div>
+
+  <!-- PROTECTED CONTENT — hidden until authenticated -->
+  <div id="app-content">
+    <div id="app-topbar">
+      <button id="btn-logout" class="btn-logout">Esci</button>
+      <button id="btn-change-pwd" class="btn-change-pwd">Cambia Password</button>
+      <button class="btn-theme" id="btn-theme" title="Cambia tema">🌙</button>
+      <a href="Users.html" class="btn-users" id="btn-users">Gestisci Utenti</a>
+    </div>
+
+    <!-- Change password modal -->
+    <div id="modal-overlay">
+      <div id="modal-change-pwd">
+        <h2>// cambia password</h2>
+        <div id="modal-flash"></div>
+        <div class="modal-field">
+          <label>Password attuale</label>
+          <input type="password" id="cp-old" autocomplete="current-password" />
+        </div>
+        <div class="modal-field">
+          <label>Nuova password</label>
+          <input type="password" id="cp-new" autocomplete="new-password" />
+        </div>
+        <div class="modal-field">
+          <label>Conferma nuova password</label>
+          <input type="password" id="cp-confirm" autocomplete="new-password" />
+        </div>
+        <div class="modal-hint">
+          Almeno 12 caratteri, maiuscole e minuscole, un numero e un simbolo.
+        </div>
+        <div class="modal-actions">
+          <button id="cp-submit">Salva</button>
+          <button id="cp-cancel">Annulla</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="flash-main"></div>
+
+    <div id="pwd-section">
+      <div id="pwd-header">
+        <h1>// passwords</h1>
+        <input id="toSearch" placeholder="Cerca…" autocomplete="off" />
+        <button id="btn-add-pwd" title="Aggiungi password">+ Aggiungi</button>
+      </div>
+
+      <div id="pwd-loading">Loading…</div>
+
+      <table id="pwd-table" style="display:none">
+        <thead>
+          <tr>
+            <th>Site</th>
+            <th>User</th>
+            <th>Password</th>
+            <th>Notes</th>
+            <th>Level</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="pwd-body"></tbody>
+      </table>
+      <div id="pwd-empty" style="display:none">Nessuna password trovata.</div>
+    </div>
+  </div>
+
+  <script>
+    $(function () {
+
+    // ── theme ─────────────────────────────────────────────
+    function getCookie(name) {
+      var match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+      return match ? match[1] : null;
+    }
+    function setCookie(name, value) {
+      document.cookie = name + '=' + value + ';path=/;max-age=' + (60 * 60 * 24 * 365);
+    }
+    function applyTheme(light) {
+      $('body').toggleClass('light', light);
+      $('#btn-theme').text(light ? '🌙' : '☀️');
+    }
+    applyTheme(getCookie('theme') === 'light');
+    $('#btn-theme').on('click', function () {
+      var isLight = !$('body').hasClass('light');
+      applyTheme(isLight);
+      setCookie('theme', isLight ? 'light' : 'dark');
+    });
+    var allPwds = [];
+    var editingId = null;   // null = new, number = editing existing
+
+    // ── state ─────────────────────────────────────────────
+    var allPwds = [];
+    var editingId = null;   // null = new, number = editing existing
+
+    // ── flash ─────────────────────────────────────────────
+    function flash(msg, type) {
+      $('#flash-main').removeClass('success error').addClass(type).text(msg).fadeIn(150);
+      setTimeout(function () { $('#flash-main').fadeOut(300); }, 3000);
+    }
+
+    // ── login helpers ─────────────────────────────────────
+    function showError(msg) { $('#error-msg').text(msg).fadeIn(200); }
+    function clearError()   { $('#error-msg').hide().text(''); }
+    function setLoading(on) { $('#btn-login').prop('disabled', on).text(on ? 'Authenticating…' : 'Login'); }
+
+    // ── level badge ───────────────────────────────────────
+    function levelBadge(level) {
+      var cls = ['badge-0','badge-1','badge-2','badge-3'][level] || 'badge-n';
+      var labels = { 0:'0 SuperUser', 1:'1 Admin', 2:'2 Power', 3:'3 Normal', 4:'4 Public' };
+      return '<span class="badge ' + cls + '">' + (labels[level] || 'Level ' + level) + '</span>';
+    }
+
+    // ── inline form row ───────────────────────────────────
+    function formRow() {
+      return (
+        '<tr id="pwd-form-row">' +
+          '<td><input class="f-input" id="f-site"     placeholder="Site *"     autocomplete="off"/></td>' +
+          '<td><input class="f-input" id="f-user"     placeholder="User"       autocomplete="off"/></td>' +
+          '<td><input class="f-input" id="f-password" placeholder="Password *" autocomplete="off" type="text"/>' +
+           '<input class="f-input" id="f-password2" placeholder="Conferma *" autocomplete="off" type="text" style="margin-top:4px"/></td>' +
+          '<td><input class="f-input" id="f-notes"    placeholder="Notes"      autocomplete="off"/></td>' +
+          '<td>' +
+            '<select class="f-input" id="f-level">' +
+              '<option value="1">1 Admin</option>' +
+              '<option value="2" selected>2 Power</option>' +
+              '<option value="3">3 Normal</option>' +
+              '<option value="4">4 Public</option>' +
+            '</select>' +
+          '</td>' +
+          '<td class="actions-cell">' +
+            '<button class="btn-save-pwd">Salva</button>' +
+            '<button class="btn-cancel-pwd">✕</button>' +
+          '</td>' +
+        '</tr>'
+      );
+    }
+
+    function openFormNew() {
+      editingId = null;
+      cancelForm();
+      $('#pwd-table').show();
+      $('#pwd-body').prepend(formRow());
+      $('#f-site').focus();
+    }
+
+    function openFormEdit(p) {
+      editingId = p.id;
+      removeFormRow();
+      $('#pwd-table').show();
+      // insert form row just before the data row being edited
+      var $dataRow = $('#pwd-body tr[data-id="' + p.id + '"]');
+      $(formRow()).insertBefore($dataRow);
+      $('#f-site').val(p.site);
+      $('#f-user').val(p.user);
+      $('#f-password').val(p.password);
+      $('#f-password2').val(p.password);
+      $('#f-notes').val(p.notes || '');
+      $('#f-level').val(p.level);
+      $('#f-site').focus();
+    }
+
+    function removeFormRow() {
+      $('#pwd-form-row').remove();
+    }
+
+    function cancelForm() {
+      removeFormRow();
+      editingId = null;
+    }
+
+    // ── save (create or update) ───────────────────────────
+    function savePwd() {
+      var site  = $.trim($('#f-site').val());
+      var user  = $.trim($('#f-user').val());
+      var pwd = $.trim($('#f-password').val());
+      var pwd2 = $.trim($('#f-password2').val());
+      var notes = $.trim($('#f-notes').val());
+      var level = parseInt($('#f-level').val(), 10);
+
+      if (!site || !pwd) { flash('Site e password sono obbligatori.', 'error'); return; }
+      if (pwd !== pwd2) { flash('Le due password non coincidono.', 'error'); return; }
+
+      var isNew = (editingId === null);
+      var url   = isNew ? 'api/pwd/Create' : 'api/pwd/Update/' + editingId;
+      var method = isNew ? 'POST' : 'PUT';
+
+      $('.btn-save-pwd').prop('disabled', true);
+
+      $.ajax({
+        url: url, type: method, contentType: 'application/json',
+        data: JSON.stringify({ site: site, user: user, password: pwd, notes: notes, level: level }),
+        success: function () {
+          flash(isNew ? 'Password aggiunta.' : 'Password aggiornata.', 'success');
+          editingId = null;
+          removeFormRow();
+          loadPwds();
+        },
+        error: function (xhr) {
+          var msg = isNew ? 'Errore durante la creazione.' : 'Errore durante l\'aggiornamento.';
+          if (xhr.responseJSON && xhr.responseJSON.message) msg = xhr.responseJSON.message;
+          flash(msg, 'error');
+          $('.btn-save-pwd').prop('disabled', false);
+        }
+      });
+    }
+
+    // ── render passwords ──────────────────────────────────
+    function renderPwds(list) {
+      var $body = $('#pwd-body').empty();
+      if (!list.length) {
+        $('#pwd-table').hide();
+        $('#pwd-empty').show();
+        return;
+      }
+      $('#pwd-empty').hide();
+      $.each(list, function (_, p) {
+        var eSite  = $('<s>').text(p.site).html();
+        var eUser  = $('<s>').text(p.user || '').html();
+        var ePwd   = $('<s>').text(p.password).html();
+        var eNotes = $('<s>').text(p.notes || '').html();
+        $body.append(
+          '<tr data-id="' + p.id + '">' +
+            '<td>' + eSite + '</td>' +
+            '<td>' +
+              '<span class="copy-wrap">' +
+                '<span class="copy-val">' + eUser + '</span>' +
+                '<button class="btn-copy" title="Copia utente">🗐</button>' +
+              '</span>' +
+            '</td>' +
+            '<td>' +
+              '<span class="copy-wrap">' +
+                '<span class="pwd-mask">••••••••</span>' +
+                '<span class="copy-val pwd-plain" style="display:none">' + ePwd + '</span>' +
+                '<button class="btn-reveal" title="Mostra/nascondi">&#x1F441;</button>' +
+                '<button class="btn-copy" title="Copia password">🗐</button>' +
+              '</span>' +
+            '</td>' +
+            '<td class="notes-cell" title="' + (p.notes || '') + '">' + eNotes + '</td>' +
+            '<td class="level-cell">' + levelBadge(p.level) + '</td>' +
+            '<td class="actions-cell">' +
+              '<button class="btn-edit"   data-id="' + p.id + '">Modifica</button>' +
+              '<button class="btn-delete" data-id="' + p.id + '" data-confirm="0">Cancella</button>' +
+            '</td>' +
+          '</tr>'
+        );
+      });
+      $('#pwd-table').show();
+    }
+
+    // ── filter ────────────────────────────────────────────
+    function applyFilter() {
+      var q = $.trim($('#toSearch').val()).toLowerCase();
+      if (!q) { renderPwds(allPwds); return; }
+      renderPwds(allPwds.filter(function (p) {
+        return (p.site  || '').toLowerCase().indexOf(q) >= 0 ||
+               (p.user  || '').toLowerCase().indexOf(q) >= 0 ||
+               (p.notes || '').toLowerCase().indexOf(q) >= 0;
+      }));
+    }
+    $('#toSearch').on('input', applyFilter);
+
+    // ── load passwords ────────────────────────────────────
+    function loadPwds() {
+      $('#pwd-loading').show();
+      $('#pwd-table').hide();
+      $('#pwd-empty').hide();
+      $.ajax({
+        url: 'api/pwd/getAll', type: 'GET',
+        success: function (data) { allPwds = data; applyFilter(); },
+        error:   function ()     { flash('Errore durante il caricamento.', 'error'); },
+        complete: function ()    { $('#pwd-loading').hide(); }
+      });
+    }
+
+    // ── show / hide app ───────────────────────────────────
+    function showApp(level) {
+      if (level > 1) $('#btn-users').hide();
+      $('#login-panel').hide();
+      $('#app-content').show();
+      loadPwds();
+    }
+    function showLogin() {
+      $('#app-content').hide();
+      $('#login-panel').show();
+      $('#username, #password').val('');
+      clearError();
+      allPwds = [];
+    }
+
+    // ── login ─────────────────────────────────────────────
+    function doLogin() {
+      clearError();
+      var name = $.trim($('#username').val());
+      var pwd  = $.trim($('#password').val());
+      if (!name || !pwd) { showError('Inserisci utente e password, per favore.'); return; }
+      setLoading(true);
+      $.ajax({
+        url: 'api/auth/login', type: 'POST', contentType: 'application/json',
+        data: JSON.stringify({ name: name, password: pwd }),
+        success:  function (data) { showApp(data.level); },
+        error:    function (xhr)  {
+          var msg = 'Utente o password non validi.';
+          if (xhr.responseJSON && xhr.responseJSON.message) msg = xhr.responseJSON.message;
+          showError(msg);
+        },
+        complete: function () { setLoading(false); }
+      });
+    }
+    $('#btn-login').on('click', doLogin);
+    $('#username, #password').on('keydown', function (e) { if (e.key === 'Enter') doLogin(); });
+    $('#username, #password').on('input', clearError);
+
+    // ── logout ────────────────────────────────────────────
+    $('#btn-logout').on('click', function () { $.post('api/auth/logout').always(showLogin); });
+
+    // ── add button ────────────────────────────────────────
+    $('#btn-add-pwd').on('click', function () { openFormNew(); });
+
+    // ── form: save / cancel / enter key ──────────────────
+    $('#pwd-body').on('click', '#pwd-form-row .btn-save-pwd', savePwd);
+    $('#pwd-body').on('click', '#pwd-form-row .btn-cancel-pwd', cancelForm);
+    $('#pwd-body').on('keydown', '#pwd-form-row input, #pwd-form-row select', function (e) {
+      if (e.key === 'Enter') savePwd();
+      if (e.key === 'Escape') cancelForm();
+    });
+
+    // ── edit ──────────────────────────────────────────────
+    $('#pwd-body').on('click', '.btn-edit', function () {
+      var id = $(this).data('id');
+      var p  = allPwds.find(function (x) { return x.id === id; });
+      if (p) openFormEdit(p);
+    });
+
+    // ── delete (two-click confirmation) ───────────────────
+    $('#pwd-body').on('click', '.btn-delete', function () {
+      var $btn = $(this);
+      var id   = $btn.data('id');
+      var confirmed = parseInt($btn.attr('data-confirm'), 10);
+
+      if (confirmed === 0) {
+        // first click — arm the button
+        $btn.attr('data-confirm', '1').text('Sicuro?').addClass('btn-delete-armed');
+        // auto-disarm after 3 s
+        setTimeout(function () {
+          if ($btn.attr('data-confirm') === '1') {
+            $btn.attr('data-confirm', '0').text('Cancella').removeClass('btn-delete-armed');
+          }
+        }, 3000);
+        return;
+      }
+
+      // second click — execute
+      $btn.prop('disabled', true);
+      $.ajax({
+        url: 'api/pwd/Delete/' + id, type: 'DELETE',
+        success: function () {
+          flash('Password eliminata.', 'success');
+          loadPwds();
+        },
+        error: function (xhr) {
+          var msg = 'Errore durante l\'eliminazione.';
+          if (xhr.responseJSON && xhr.responseJSON.message) msg = xhr.responseJSON.message;
+          flash(msg, 'error');
+          $btn.prop('disabled', false).attr('data-confirm', '0').text('Cancella').removeClass('btn-delete-armed');
+        }
+      });
+    });
+
+    // clicking anywhere else disarms any armed delete button
+    $(document).on('click', function (e) {
+      if (!$(e.target).hasClass('btn-delete')) {
+        $('.btn-delete-armed').attr('data-confirm', '0').text('Cancella').removeClass('btn-delete-armed');
+      }
+    });
+
+    // ── reveal password ───────────────────────────────────
+    $('#pwd-body').on('click', '.btn-reveal', function () {
+      var $wrap  = $(this).closest('.copy-wrap');
+      var showing = $wrap.find('.pwd-plain').is(':visible');
+      $wrap.find('.pwd-mask').toggle(showing);
+      $wrap.find('.pwd-plain').toggle(!showing);
+      $(this).text(showing ? '👁' : '[nascondi]');
+    });
+
+    // ── copy to clipboard ─────────────────────────────────
+    $('#pwd-body').on('click', '.btn-copy', function () {
+      var $wrap = $(this).closest('.copy-wrap');
+      var val   = $wrap.find('.copy-val:not(.pwd-mask)').first().text();
+      navigator.clipboard.writeText(val).then(function () {
+        var $b = $wrap.find('.btn-copy'), orig = $b.text();
+        $b.text('[ok]');
+        setTimeout(function () { $b.text('🗐'); }, 1200);
+      });
+    });
+
+    // ── change password modal ─────────────────────────────
+    function openModal() {
+      $('#cp-old, #cp-new, #cp-confirm').val('');
+      $('#modal-flash').hide().text('');
+      $('#modal-overlay').css('display', 'flex').hide().fadeIn(150);
+      $('#cp-old').focus();
+    }
+    function closeModal() {
+      $('#modal-overlay').fadeOut(150);
+    }
+
+    function modalFlash(msg, type) {
+      $('#modal-flash').removeClass('success error').addClass(type).text(msg).show();
+    }
+
+    $('#btn-change-pwd').on('click', openModal);
+    $('#cp-cancel').on('click', closeModal);
+    $('#modal-overlay').on('click', function (e) {
+      if ($(e.target).is('#modal-overlay')) closeModal();
+    });
+
+    $('#cp-submit').on('click', function () {
+      var oldPwd  = $('#cp-old').val();
+      var newPwd  = $('#cp-new').val();
+      var confirm = $('#cp-confirm').val();
+
+      if (!oldPwd || !newPwd || !confirm) {
+        modalFlash('Compila tutti i campi.', 'error'); return;
+      }
+      if (newPwd !== confirm) {
+        modalFlash('Le nuove password non coincidono.', 'error'); return;
+      }
+
+      $('#cp-submit').prop('disabled', true);
+      $.ajax({
+        url: 'api/auth/changepassword', type: 'POST', contentType: 'application/json',
+        data: JSON.stringify({ oldPassword: oldPwd, newPassword: newPwd, confirmPassword: confirm }),
+        success: function () {
+          modalFlash('Password aggiornata!', 'success');
+          setTimeout(closeModal, 1500);
+        },
+        error: function (xhr) {
+          var msg = 'Errore durante il salvataggio.';
+          if (xhr.responseJSON && xhr.responseJSON.message) msg = xhr.responseJSON.message;
+          modalFlash(msg, 'error');
+        },
+        complete: function () { $('#cp-submit').prop('disabled', false); }
+      });
+    });
+
+    $('#cp-old, #cp-new, #cp-confirm').on('keydown', function (e) {
+      if (e.key === 'Enter')  $('#cp-submit').trigger('click');
+      if (e.key === 'Escape') closeModal();
+    });
+
+  });
+  </script>
+
+</body>
+</html>
